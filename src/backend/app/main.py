@@ -1,3 +1,4 @@
+# Trigger hot reload
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +12,7 @@ from app.api.candidates import router as candidates_router
 from app.api.jobs import router as jobs_router
 from app.api.pipeline import router as pipeline_router
 from app.api.settings import router as settings_router
+from app.api.calendar import router as calendar_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -40,6 +42,7 @@ app.include_router(candidates_router)
 app.include_router(jobs_router)
 app.include_router(pipeline_router)
 app.include_router(settings_router)
+app.include_router(calendar_router)
 
 @app.get("/api/health")
 def healthcheck():

@@ -4,17 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Visl AI Labs — AI Candidate Screening Dashboard</title>
-  
+  <meta name="description" content="AI-powered recruiter dashboard for automated candidate screening, GitHub analysis, LLM scoring, and interview scheduling.">
+
   <!-- Load Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
-  
+
   <!-- Load Font -->
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  
+
   <!-- Load React 18 & ReactDOM -->
   <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
-  
+
   <!-- Load Babel Standalone for in-browser JSX compilation -->
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 
@@ -22,24 +23,32 @@
   <script src="https://unpkg.com/lucide@latest"></script>
 
   <style>
-    body {
-      font-family: 'Outfit', sans-serif;
+    body { font-family: 'Outfit', sans-serif; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #020617; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #334155; }
+
+    @keyframes slideInRight {
+      from { transform: translateX(100%); opacity: 0; }
+      to   { transform: translateX(0);   opacity: 1; }
     }
-    /* Custom scrollbars */
-    ::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
+    @keyframes fadeInUp {
+      from { transform: translateY(12px); opacity: 0; }
+      to   { transform: translateY(0);   opacity: 1; }
     }
-    ::-webkit-scrollbar-track {
-      background: #020617;
+    @keyframes slideOutRight {
+      from { transform: translateX(0);   opacity: 1; }
+      to   { transform: translateX(100%); opacity: 0; }
     }
-    ::-webkit-scrollbar-thumb {
-      background: #1e293b;
-      border-radius: 4px;
+    .drawer-enter  { animation: slideInRight 0.28s cubic-bezier(.22,.61,.36,1) forwards; }
+    .card-enter    { animation: fadeInUp 0.22s ease forwards; }
+    .toast-exit    { animation: slideOutRight 0.3s ease forwards; }
+
+    .score-bar-fill {
+      transition: width 0.8s cubic-bezier(.22,.61,.36,1);
     }
-    ::-webkit-scrollbar-thumb:hover {
-      background: #334155;
-    }
+    .kanban-col { min-width: 272px; max-width: 272px; }
   </style>
 
   <script>
@@ -48,12 +57,9 @@
         extend: {
           colors: {
             brand: {
-              50: '#f5f3ff',
-              100: '#ede9fe',
-              500: '#8b5cf6',
-              600: '#7c3aed',
-              700: '#6d28d9',
-              950: '#0c071c'
+              50: '#f5f3ff', 100: '#ede9fe',
+              400: '#a78bfa', 500: '#8b5cf6',
+              600: '#7c3aed', 700: '#6d28d9', 950: '#0c071c'
             }
           }
         }
@@ -62,243 +68,1352 @@
   </script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
+  <div id="error-overlay" style="display:none; position:fixed; inset:0; background-color:#1e0a0a; color:#f87171; padding:2rem; z-index:99999; overflow:auto; font-family:monospace; font-size:14px; border:4px solid #ef4444;">
+    <h1 style="font-size:20px; font-weight:bold; margin-bottom:1rem; color:#fca5a5;">🔴 JavaScript Runtime Error</h1>
+    <pre id="error-msg" style="background-color:rgba(0,0,0,0.5); padding:1rem; border-radius:8px; border:1px solid rgba(239,68,68,0.2); white-space:pre-wrap;"></pre>
+  </div>
+  <script>
+    window.addEventListener('error', function(e) {
+      var overlay = document.getElementById('error-overlay');
+      var msg = document.getElementById('error-msg');
+      if (overlay && msg) {
+        overlay.style.display = 'block';
+        msg.textContent += e.message + '\n  at ' + e.filename + ':' + e.lineno + ':' + e.colno + '\n\n';
+      }
+    });
+    window.addEventListener('unhandledrejection', function(e) {
+      var overlay = document.getElementById('error-overlay');
+      var msg = document.getElementById('error-msg');
+      if (overlay && msg) {
+        overlay.style.display = 'block';
+        msg.textContent += 'Unhandled Rejection: ' + (e.reason ? (e.reason.message || e.reason) : 'Unknown') + '\n\n';
+      }
+    });
+  </script>
   <div id="root"></div>
 
-  <!-- React Code with Babel -->
   <script type="text/babel">
-    const { useState, useEffect } = React;
+    const { useState, useEffect, useRef, useCallback } = React;
 
-    // Icon helper component to load Lucide icons dynamically
-    function Icon({ name, className = "w-5 h-5", strokeWidth = 2 }) {
-      useEffect(() => {
-        if (window.lucide) {
-          window.lucide.createIcons();
-        }
-      }, [name]);
-      return <i data-lucide={name} className={className} style={{ strokeWidth: strokeWidth }}></i>;
+    /* ─────────────────────── TOAST SYSTEM ─────────────────────── */
+    let toastId = 0;
+    let toastDispatch = null;
+
+    function useToast() {
+      const [toasts, setToasts] = useState([]);
+      toastDispatch = useCallback((msg, type = 'info', duration = 4000) => {
+        const id = ++toastId;
+        setToasts(p => [...p, { id, msg, type }]);
+        setTimeout(() => setToasts(p => p.filter(t => t.id !== id)), duration);
+      }, []);
+      return { toasts, removeToast: (id) => setToasts(p => p.filter(t => t.id !== id)) };
     }
 
-    // MAIN APP COMPONENT
-    function App() {
-      const [activeTab, setActiveTab] = useState('pipeline'); // pipeline, upload, jobs, settings
-      const [candidates, setCandidates] = useState([]);
-      const [jobs, setJobs] = useState([]);
-      const [activeJob, setActiveJob] = useState(null);
-      const [selectedCandidate, setSelectedCandidate] = useState(null);
-      const [detailDrawerOpen, setDetailDrawerOpen] = useState(false);
-      const [loading, setLoading] = useState(false);
-      const [error, setError] = useState(null);
+    function toast(msg, type = 'info') { toastDispatch && toastDispatch(msg, type); }
 
-      // Fetch candidates and jobs on load
+    function ToastContainer({ toasts, removeToast }) {
+      const colors = {
+        success: 'bg-emerald-900/80 border-emerald-500/40 text-emerald-300',
+        error:   'bg-rose-900/80 border-rose-500/40 text-rose-300',
+        info:    'bg-slate-800/90 border-slate-600/40 text-slate-200',
+        warning: 'bg-amber-900/80 border-amber-500/40 text-amber-300',
+      };
+      const icons = { success: 'check-circle', error: 'alert-circle', info: 'info', warning: 'alert-triangle' };
+      return (
+        <div class="fixed bottom-6 right-6 z-[200] flex flex-col gap-3 pointer-events-none">
+          {toasts.map(t => (
+            <div key={t.id} class={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl border backdrop-blur-md shadow-xl text-sm font-medium card-enter ${colors[t.type] || colors.info}`}>
+              <i data-lucide={icons[t.type] || 'info'} class="w-4 h-4 flex-shrink-0"></i>
+              <span>{t.msg}</span>
+              <button onClick={() => removeToast(t.id)} class="ml-2 opacity-60 hover:opacity-100">
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    /* ─────────────────────── ICON HELPER ─────────────────────── */
+    function Icon({ name, className = "w-5 h-5", strokeWidth = 2 }) {
+      const icons = {
+        'kanban': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <rect width="18" height="18" x="3" y="3" rx="2" />
+            <path d="M11 3v18M11 9H3M11 15h13" />
+          </svg>
+        ),
+        'upload-cloud': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M12 13v8M4 14.896A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 17l4-4 4 4" />
+          </svg>
+        ),
+        'briefcase': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16M2 18h20M2 6h20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" />
+          </svg>
+        ),
+        'settings': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.1a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        ),
+        'refresh-cw': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M3 21v-5h5" />
+          </svg>
+        ),
+        'play': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <polygon points="6 3 20 12 6 21 6 3" />
+          </svg>
+        ),
+        'users': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+        ),
+        'loader': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+          </svg>
+        ),
+        'database': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <ellipse cx="12" cy="5" rx="9" ry="3" />
+            <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5M3 12c0 1.66 4 3 9 3s9-1.34 9-3" />
+          </svg>
+        ),
+        'external-link': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+          </svg>
+        ),
+        'mail': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <rect width="20" height="16" x="2" y="4" rx="2" />
+            <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+          </svg>
+        ),
+        'calendar': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" />
+          </svg>
+        ),
+        'link': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+          </svg>
+        ),
+        'log-out': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+          </svg>
+        ),
+        'zap': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+          </svg>
+        ),
+        'save': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+            <polyline points="17 21 17 13 7 13 7 21" />
+            <polyline points="7 3 7 8 15 8" />
+          </svg>
+        ),
+        'check': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+        ),
+        'x': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        ),
+        'github': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" />
+            <path d="M9 18c-4.51 2-5-2-7-2" />
+          </svg>
+        ),
+        'file-text': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+            <path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8" />
+          </svg>
+        ),
+        'calendar-check': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M8 2v4M16 2v4M3 10h18M21 6V21a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM16 14l-4 4-2-2" />
+          </svg>
+        ),
+        'cpu': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <rect x="4" y="4" width="16" height="16" rx="2" />
+            <rect x="9" y="9" width="6" height="6" rx="1" />
+            <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3" />
+          </svg>
+        ),
+        'book-open': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+          </svg>
+        ),
+        'test-tube': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M14.5 2v17.5c0 1.4-1.1 2.5-2.5 2.5h0c-1.4 0-2.5-1.1-2.5-2.5V2M8.5 2h7M14.5 16h-5M14.5 12h-5" />
+          </svg>
+        ),
+        'git-branch': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M6 3v12M18 6a3 3 0 1 0-3 3M6 15a3 3 0 1 0 3 3" />
+            <path d="M18 9a9 9 0 0 1-9 9" />
+          </svg>
+        ),
+        'plus': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        ),
+        'trash': (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+            <path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6" />
+          </svg>
+        ),
+      };
+      
+      return icons[name] || (
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <circle cx="12" cy="12" r="10" />
+          <line x1="12" y1="16" x2="12" y2="12" />
+          <line x1="12" y1="8" x2="12.01" y2="8" />
+        </svg>
+      );
+    }
+
+    /* ─────────────────────── SCORE BAR ─────────────────────── */
+    function ScoreBar({ label, value, max = 100, color = 'bg-brand-500', weight }) {
+      const pct = Math.min(Math.round((value / max) * 100), 100);
+      return (
+        <div class="space-y-1">
+          <div class="flex justify-between items-center text-xs">
+            <span class="text-slate-400">{label} <span class="text-slate-600">({weight})</span></span>
+            <span class="font-bold text-slate-200">{Math.round(value)}/100</span>
+          </div>
+          <div class="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div class={`h-full rounded-full score-bar-fill ${color}`} style={{ width: `${pct}%` }}></div>
+          </div>
+        </div>
+      );
+    }
+
+    /* ─────────────────────── SKILL CHIP ─────────────────────── */
+    function SkillChip({ label, matched }) {
+      return (
+        <span class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border ${matched
+          ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+          : 'bg-rose-500/10 border-rose-500/25 text-rose-400'}`}>
+          <Icon name={matched ? 'check' : 'x'} className="w-2.5 h-2.5" />
+          {label}
+        </span>
+      );
+    }
+
+    /* ─────────────────────── MODAL ─────────────────────── */
+    function Modal({ title, onClose, children }) {
+      return (
+        <div class="fixed inset-0 z-[150] flex items-center justify-center p-4">
+          <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose}></div>
+          <div class="relative bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl w-full max-w-md z-10 card-enter">
+            <div class="flex items-center justify-between px-6 py-4 border-b border-slate-800">
+              <h3 class="font-bold text-slate-200">{title}</h3>
+              <button onClick={onClose} class="text-slate-400 hover:text-slate-100 p-1.5 hover:bg-slate-800 rounded-xl transition-all">
+                <Icon name="x" className="w-4 h-4" />
+              </button>
+            </div>
+            <div class="p-6">{children}</div>
+          </div>
+        </div>
+      );
+    }
+
+    /* ────────────────── SEND TEST MODAL ────────────────── */
+    function SendTestModal({ candidate, onClose, onSuccess }) {
+      const [testUrl, setTestUrl] = useState('');
+      const [loading, setLoading] = useState(false);
+
+      const handleSend = async (e) => {
+        e.preventDefault();
+        if (!testUrl.trim()) return;
+        setLoading(true);
+        try {
+          const res = await fetch(`/api/candidates/${candidate.id}/send-test`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ test_url: testUrl })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'Failed to send');
+          toast(`Test link sent to ${candidate.email}`, 'success');
+          onSuccess();
+          onClose();
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      return (
+        <Modal title="Send Assessment Link" onClose={onClose}>
+          <p class="text-sm text-slate-400 mb-5">
+            Send a test invitation email to <span class="text-slate-200 font-semibold">{candidate.name}</span> ({candidate.email}).
+          </p>
+          <form onSubmit={handleSend} class="space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Test / Assessment URL</label>
+              <input
+                type="url"
+                value={testUrl}
+                onChange={e => setTestUrl(e.target.value)}
+                placeholder="https://your-test-platform.com/invite/..."
+                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-slate-300 focus:outline-none focus:border-brand-500 text-sm"
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              class="w-full py-3 bg-brand-500 hover:bg-brand-600 disabled:bg-slate-800 disabled:text-slate-600 text-white font-bold rounded-xl transition-all flex items-center justify-center gap-2"
+            >
+              {loading ? <><Icon name="loader" className="w-4 h-4 animate-spin" /> Sending...</> : <><Icon name="send" className="w-4 h-4" /> Send Test Link</>}
+            </button>
+          </form>
+        </Modal>
+      );
+    }
+
+    /* ────────────────── SCHEDULE INTERVIEW MODAL ────────────────── */
+    function ScheduleInterviewModal({ candidate, onClose, onSuccess }) {
+      const getDefaultDateTime = () => {
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        tomorrow.setHours(10, 0, 0, 0);
+        const yyyy = tomorrow.getFullYear();
+        const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
+        const dd = String(tomorrow.getDate()).padStart(2, '0');
+        const hh = String(tomorrow.getHours()).padStart(2, '0');
+        const min = String(tomorrow.getMinutes()).padStart(2, '0');
+        return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+      };
+
+      const [scheduledAt, setScheduledAt] = useState(getDefaultDateTime());
+      const [meetLink, setMeetLink] = useState('https://meet.google.com/abc-defg-hij');
+      const [loading, setLoading] = useState(false);
+      const [googleConnected, setGoogleConnected] = useState(false);
+      const [useGoogleCalendar, setUseGoogleCalendar] = useState(false);
+
+      useEffect(() => {
+        fetch('/api/settings/status')
+          .then(r => r.json())
+          .then(data => {
+            if (data?.google_oauth?.connected) {
+              setGoogleConnected(true);
+              setUseGoogleCalendar(true); // Default to checked if connected
+            }
+          })
+          .catch(() => null);
+      }, []);
+
+      const handleSchedule = async (e) => {
+        e.preventDefault();
+        if (!scheduledAt) return;
+        setLoading(true);
+        try {
+          const res = await fetch(`/api/candidates/${candidate.id}/schedule-interview`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              scheduled_at: scheduledAt,
+              meet_link: useGoogleCalendar ? null : (meetLink || null),
+              use_google_calendar: useGoogleCalendar
+            })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'Failed to schedule');
+          toast(`Interview scheduled for ${candidate.name}`, 'success');
+          onSuccess();
+          onClose();
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      return (
+        <Modal title="Schedule Interview" onClose={onClose}>
+          <p class="text-sm text-slate-400 mb-5">
+            Schedule an interview for <span class="text-slate-200 font-semibold">{candidate.name}</span>. A confirmation email will be sent.
+          </p>
+          <form onSubmit={handleSchedule} class="space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Interview Date & Time</label>
+              <input
+                type="datetime-local"
+                value={scheduledAt}
+                onChange={e => setScheduledAt(e.target.value)}
+                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-slate-300 focus:outline-none focus:border-brand-500 text-sm"
+                required
+              />
+            </div>
+            
+            {googleConnected && (
+              <div class="flex items-center gap-2 mb-1 mt-3">
+                <input
+                  type="checkbox"
+                  id="useGoogleCalendar"
+                  checked={useGoogleCalendar}
+                  onChange={e => setUseGoogleCalendar(e.target.checked)}
+                  class="rounded border-slate-700 bg-slate-950 text-brand-500 focus:ring-brand-500 w-4 h-4 cursor-pointer"
+                />
+                <label htmlFor="useGoogleCalendar" class="text-xs font-semibold text-slate-300 cursor-pointer select-none">
+                  Auto-create Google Meet link via Google Calendar
+                </label>
+              </div>
+            )}
+
+            {!useGoogleCalendar && (
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Google Meet Link (optional)</label>
+                <input
+                  type="url"
+                  value={meetLink}
+                  onChange={e => setMeetLink(e.target.value)}
+                  placeholder="https://meet.google.com/abc-defg-hij"
+                  class="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-slate-300 focus:outline-none focus:border-brand-500 text-sm"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-800 disabled:text-slate-600 text-white font-bold rounded-xl transition-all flex items-center justify-center gap-2"
+            >
+              {loading ? <><Icon name="loader" className="w-4 h-4 animate-spin" /> Scheduling...</> : <><Icon name="calendar" className="w-4 h-4" /> Confirm Schedule</>}
+            </button>
+          </form>
+        </Modal>
+      );
+    }
+
+    /* ─────────────────── CANDIDATE DETAIL DRAWER ─────────────────── */
+    function CandidateDrawer({ candidate, onClose, onUpdate }) {
+      const [shortlisting, setShortlisting] = useState(false);
+      const [showSendTest, setShowSendTest]   = useState(false);
+      const [showSchedule, setShowSchedule]   = useState(false);
+
+      const ev = candidate.evaluation;
+      const gh = candidate.github_analysis;
+      const tr = candidate.test_result;
+      const interview = candidate.interview;
+
+      const handleShortlist = async () => {
+        setShortlisting(true);
+        try {
+          const res = await fetch(`/api/candidates/${candidate.id}/shortlist`, { method: 'POST' });
+          if (!res.ok) throw new Error('Failed to update shortlist');
+          const data = await res.json();
+          toast(data.status === 'SHORTLISTED' ? `${candidate.name} shortlisted!` : 'Removed from shortlist', data.status === 'SHORTLISTED' ? 'success' : 'info');
+          onUpdate();
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          setShortlisting(false);
+        }
+      };
+
+      const statusColors = {
+        SHORTLISTED: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+        AI_SCORED: 'bg-brand-500/15 text-brand-400 border-brand-500/30',
+        INTERVIEW_SCHEDULED: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
+        TEST_SENT: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+        TEST_SCORED: 'bg-teal-500/15 text-teal-400 border-teal-500/30',
+      };
+      const statusCls = statusColors[candidate.status] || 'bg-slate-800 text-slate-400 border-slate-700';
+
+      return (
+        <>
+          <div class="fixed inset-y-0 right-0 w-[580px] bg-slate-900 border-l border-slate-800 shadow-2xl flex flex-col z-50 drawer-enter">
+            {/* Header */}
+            <div class="h-16 px-6 border-b border-slate-800 flex items-center justify-between bg-slate-900/80 backdrop-blur flex-shrink-0">
+              <div class="flex items-center gap-3 min-w-0">
+                <h3 class="font-bold text-lg text-slate-200 truncate">{candidate.name}</h3>
+                <span class={`flex-shrink-0 px-2 py-0.5 rounded text-[11px] font-semibold border ${statusCls}`}>
+                  {candidate.status?.replace(/_/g, ' ')}
+                </span>
+              </div>
+              <button onClick={onClose} class="flex-shrink-0 text-slate-400 hover:text-slate-100 p-1.5 hover:bg-slate-800 rounded-xl transition-all">
+                <Icon name="x" className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div class="flex-1 overflow-y-auto p-5 space-y-4">
+
+              {/* Academic Details */}
+              <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl card-enter">
+                <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Profile</h4>
+                <div class="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+                  {[
+                    ['Email', candidate.email],
+                    ['College', candidate.college],
+                    ['Branch', candidate.branch],
+                    ['CGPA', candidate.cgpa ?? 'N/A'],
+                  ].map(([k, v]) => (
+                    <div key={k}>
+                      <span class="text-slate-500 block text-xs mb-0.5">{k}</span>
+                      <span class="text-slate-200 font-medium block truncate">{v}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Materials */}
+              <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl card-enter">
+                <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Materials</h4>
+                <div class="space-y-2">
+                  {candidate.resume_drive_link && (
+                    <div class="flex justify-between items-center text-sm p-2.5 bg-slate-900 border border-slate-800 rounded-lg">
+                      <div class="flex items-center gap-2">
+                        <Icon name="file-text" className="w-4 h-4 text-slate-400" />
+                        <span class="text-slate-300 font-medium">Resume</span>
+                        <span class={`text-[10px] px-1.5 py-0.5 rounded font-bold ${candidate.resume_status === 'EXTRACTED' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-800 text-slate-500'}`}>
+                          {candidate.resume_status}
+                        </span>
+                      </div>
+                      <a href={candidate.resume_drive_link} target="_blank" class="text-xs text-brand-400 hover:underline flex items-center gap-1">
+                        Open <Icon name="external-link" className="w-3 h-3" />
+                      </a>
+                    </div>
+                  )}
+                  {candidate.github_url && (
+                    <div class="flex justify-between items-center text-sm p-2.5 bg-slate-900 border border-slate-800 rounded-lg">
+                      <div class="flex items-center gap-2">
+                        <Icon name="github" className="w-4 h-4 text-slate-400" />
+                        <span class="text-slate-300 font-medium">GitHub Profile</span>
+                      </div>
+                      <a href={candidate.github_url} target="_blank" class="text-xs text-brand-400 hover:underline flex items-center gap-1">
+                        View <Icon name="external-link" className="w-3 h-3" />
+                      </a>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Composite Score + Sub-Scores */}
+              {ev ? (
+                <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl card-enter">
+                  <div class="flex items-center justify-between mb-4">
+                    <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider">AI Evaluation</h4>
+                    <div class="flex items-baseline gap-1">
+                      <span class="text-3xl font-bold text-emerald-400">{Math.round(candidate.composite_score ?? 0)}</span>
+                      <span class="text-slate-500 text-sm">/100</span>
+                    </div>
+                  </div>
+                  <div class="space-y-3">
+                    <ScoreBar label="JD Relevance"   value={ev.jd_relevance_score ?? 0}        color="bg-brand-500"    weight="30%" />
+                    <ScoreBar label="Project Quality" value={ev.project_quality_score ?? 0}     color="bg-violet-500"   weight="20%" />
+                    <ScoreBar label="GitHub Technical" value={ev.github_technical_score ?? 0}   color="bg-sky-500"      weight="20%" />
+                    <ScoreBar label="Academic (CGPA)"  value={ev.academic_score ?? 0}           color="bg-amber-500"    weight="10%" />
+                    <ScoreBar label="Test Performance" value={ev.test_performance_score ?? 0}   color="bg-teal-500"     weight="20%" />
+                  </div>
+                  {ev.jd_relevance_rationale && (
+                    <p class="mt-4 text-xs text-slate-400 leading-relaxed border-t border-slate-800 pt-3">{ev.jd_relevance_rationale}</p>
+                  )}
+                  {/* Skill chips */}
+                  {((ev.jd_matched_skills?.length > 0) || (ev.jd_missing_skills?.length > 0)) && (
+                    <div class="mt-3 border-t border-slate-800 pt-3 space-y-2">
+                      <div class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold">Skills Assessment</div>
+                      <div class="flex flex-wrap gap-1.5">
+                        {(ev.jd_matched_skills || []).map(s => <SkillChip key={s} label={s} matched={true} />)}
+                        {(ev.jd_missing_skills || []).map(s => <SkillChip key={s} label={s} matched={false} />)}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-400 card-enter">
+                  <div class="flex items-center gap-2 mb-1 text-slate-300 font-semibold">
+                    <Icon name="cpu" className="w-4 h-4" /> AI Pipeline Not Run
+                  </div>
+                  Click <strong>"Run AI Pipeline"</strong> from the header to begin screening this candidate.
+                </div>
+              )}
+
+              {/* GitHub Analysis Summary */}
+              {gh && (
+                <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl card-enter">
+                  <div class="flex items-center justify-between mb-3">
+                    <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider">GitHub Analysis</h4>
+                    <span class="text-sm font-bold text-sky-400">{Math.round(gh.score ?? 0)}/100</span>
+                  </div>
+                  <div class="grid grid-cols-3 gap-3 text-center mb-3">
+                    {[['Repos', gh.total_repos], ['Stars', gh.total_stars], ['Active (6mo)', gh.recent_commit_count]].map(([k, v]) => (
+                      <div key={k} class="bg-slate-900 border border-slate-800 rounded-lg py-2 px-1">
+                        <div class="text-lg font-bold text-slate-200">{v}</div>
+                        <div class="text-[10px] text-slate-500 mt-0.5">{k}</div>
+                      </div>
+                    ))}
+                  </div>
+                  {gh.top_repos?.length > 0 && (
+                    <div class="space-y-1.5">
+                      <div class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold">Top Repos</div>
+                      {gh.top_repos.slice(0, 3).map(r => (
+                        <div key={r.name} class="flex items-center justify-between text-xs p-2 bg-slate-900 border border-slate-800 rounded-lg">
+                          <div class="flex items-center gap-2">
+                            <span class="text-slate-300 font-medium">{r.name}</span>
+                            {r.language && <span class="text-[10px] px-1.5 py-0.5 bg-slate-800 rounded text-slate-400">{r.language}</span>}
+                          </div>
+                          <div class="flex items-center gap-2 text-slate-500">
+                            {r.has_readme && <Icon name="book-open" className="w-3 h-3 text-emerald-500" />}
+                            {r.has_tests  && <Icon name="test-tube" className="w-3 h-3 text-sky-500" />}
+                            {r.has_ci     && <Icon name="git-branch" className="w-3 h-3 text-brand-400" />}
+                            <span>★ {r.stars}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Test Results */}
+              {tr && (
+                <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl card-enter">
+                  <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Test Performance</h4>
+                  <div class="grid grid-cols-3 gap-3 text-center">
+                    {[
+                      ['Aptitude', tr.test_la],
+                      ['Coding', tr.test_code],
+                      ['Combined', tr.combined_score],
+                    ].map(([k, v]) => (
+                      <div key={k} class="bg-slate-900 border border-slate-800 rounded-lg py-2 px-1">
+                        <div class="text-lg font-bold text-teal-400">{Math.round(v ?? 0)}</div>
+                        <div class="text-[10px] text-slate-500 mt-0.5">{k}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Interview Status */}
+              {interview && (
+                <div class="p-4 bg-sky-500/5 border border-sky-500/20 rounded-xl card-enter">
+                  <div class="flex items-center gap-2 mb-2">
+                    <Icon name="calendar-check" className="w-4 h-4 text-sky-400" />
+                    <h4 class="text-xs font-semibold text-sky-400 uppercase tracking-wider">Interview Scheduled</h4>
+                  </div>
+                  <p class="text-sm text-slate-300">{new Date(interview.scheduled_at).toLocaleString()}</p>
+                  {interview.meet_link && (
+                    <a href={interview.meet_link} target="_blank" class="mt-2 text-xs text-sky-400 hover:underline flex items-center gap-1">
+                      Join Google Meet <Icon name="external-link" className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {/* Project / Research Text */}
+              {(candidate.best_ai_project || candidate.research_work) && (
+                <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl card-enter">
+                  <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Submissions</h4>
+                  {candidate.best_ai_project && (
+                    <div class="mb-3">
+                      <p class="text-[10px] text-slate-500 uppercase font-semibold mb-1">Best AI Project</p>
+                      <p class="text-xs text-slate-300 leading-relaxed">{candidate.best_ai_project}</p>
+                    </div>
+                  )}
+                  {candidate.research_work && (
+                    <div>
+                      <p class="text-[10px] text-slate-500 uppercase font-semibold mb-1">Research Work</p>
+                      <p class="text-xs text-slate-300 leading-relaxed">{candidate.research_work}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Footer Action Bar */}
+            <div class="flex-shrink-0 px-5 py-4 border-t border-slate-800 bg-slate-900/90 grid grid-cols-3 gap-2">
+              <button
+                onClick={handleShortlist}
+                disabled={shortlisting}
+                class={`col-span-1 py-2.5 font-semibold rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 ${
+                  candidate.status === 'SHORTLISTED'
+                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/10'
+                }`}
+              >
+                <Icon name={candidate.status === 'SHORTLISTED' ? 'x' : 'check'} className="w-3.5 h-3.5" />
+                {candidate.status === 'SHORTLISTED' ? 'Unshortlist' : 'Shortlist'}
+              </button>
+              <button
+                onClick={() => setShowSendTest(true)}
+                class="col-span-1 py-2.5 font-semibold rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 bg-brand-500/10 hover:bg-brand-500/20 text-brand-400 border border-brand-500/25"
+              >
+                <Icon name="send" className="w-3.5 h-3.5" />
+                Send Test
+              </button>
+              <button
+                onClick={() => setShowSchedule(true)}
+                class="col-span-1 py-2.5 font-semibold rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/25"
+              >
+                <Icon name="calendar" className="w-3.5 h-3.5" />
+                Schedule
+              </button>
+            </div>
+          </div>
+
+          {showSendTest && <SendTestModal candidate={candidate} onClose={() => setShowSendTest(false)} onSuccess={onUpdate} />}
+          {showSchedule && <ScheduleInterviewModal candidate={candidate} onClose={() => setShowSchedule(false)} onSuccess={onUpdate} />}
+        </>
+      );
+    }
+
+    /* ─────────────────── UPLOAD CENTER ─────────────────── */
+    function UploadCenter({ onUploadSuccess, jobs, activeJob, setActiveJob }) {
+      const [uploadType, setUploadType] = useState('candidates');
+      const [file, setFile] = useState(null);
+      const [uploading, setUploading] = useState(false);
+      const [dragOver, setDragOver] = useState(false);
+
+      const handleDrop = (e) => {
+        e.preventDefault(); setDragOver(false);
+        const f = e.dataTransfer.files[0];
+        if (f) setFile(f);
+      };
+
+      const handleUpload = async (e) => {
+        e.preventDefault();
+        if (!file) return;
+        setUploading(true);
+        const formData = new FormData();
+        formData.append("file", file);
+        if (uploadType === 'candidates' && activeJob) formData.append("job_id", activeJob.id);
+        const endpoint = uploadType === 'candidates' ? '/api/upload/candidates' : '/api/upload/test-results';
+        try {
+          const res = await fetch(endpoint, { method: "POST", body: formData });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Upload failed");
+          toast(data.message, 'success');
+          setFile(null);
+          onUploadSuccess();
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          setUploading(false);
+        }
+      };
+
+      return (
+        <div class="max-w-2xl mx-auto space-y-6">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+            <h3 class="text-lg font-bold mb-1">Ingest Dataset</h3>
+            <p class="text-slate-400 text-sm mb-6">Auto-detect and import recruiter spreadsheets directly into the database.</p>
+            <form onSubmit={handleUpload} class="space-y-5">
+              {/* Type Toggle */}
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Dataset Type</label>
+                <div class="grid grid-cols-2 gap-3">
+                  {[['candidates', 'Candidate Responses', 'users'], ['test-results', 'Test Score Sheet', 'clipboard-list']].map(([val, label, icon]) => (
+                    <button key={val} type="button" onClick={() => setUploadType(val)}
+                      class={`p-3.5 rounded-xl border text-sm font-semibold transition-all flex items-center gap-2 ${uploadType === val ? 'bg-brand-500/10 border-brand-500 text-brand-400' : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'}`}>
+                      <Icon name={icon} className="w-4 h-4" />{label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {/* Job Selector */}
+              {uploadType === 'candidates' && (
+                <div>
+                  <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Evaluate Against Job</label>
+                  {jobs.length > 0 ? (
+                    <select value={activeJob ? activeJob.id : ''} onChange={(e) => setActiveJob(jobs.find(j => j.id === e.target.value))}
+                      class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-slate-300 focus:outline-none focus:border-brand-500 text-sm">
+                      {jobs.map(j => <option key={j.id} value={j.id}>{j.title}</option>)}
+                    </select>
+                  ) : (
+                    <div class="text-xs text-rose-400 p-3 bg-rose-500/10 rounded-lg border border-rose-500/20">
+                      No jobs found. Create a Job Description first.
+                    </div>
+                  )}
+                </div>
+              )}
+              {/* Drop Zone */}
+              <div
+                onDrop={handleDrop}
+                onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+                onDragLeave={() => setDragOver(false)}
+                class={`border-2 border-dashed rounded-2xl p-10 text-center relative transition-all ${dragOver ? 'border-brand-500 bg-brand-500/5' : 'border-slate-800 bg-slate-950/50 hover:border-brand-500/40'}`}>
+                <input type="file" accept=".csv,.xlsx,.xls" onChange={(e) => e.target.files[0] && setFile(e.target.files[0])}
+                  class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                <Icon name="upload-cloud" className="w-10 h-10 text-slate-500 mx-auto mb-3" />
+                <p class="text-sm font-semibold text-slate-300 mb-1">{file ? file.name : 'Drag & Drop or click to browse'}</p>
+                <p class="text-xs text-slate-500">CSV, XLSX, or XLS</p>
+              </div>
+              <button type="submit" disabled={!file || uploading}
+                class="w-full py-3 bg-brand-500 hover:bg-brand-600 disabled:bg-slate-800 disabled:text-slate-600 disabled:cursor-not-allowed text-white font-bold rounded-xl transition-all flex items-center justify-center gap-2">
+                {uploading ? <><Icon name="loader" className="w-4 h-4 animate-spin" /> Ingesting...</> : <><Icon name="database" className="w-4 h-4" /> Upload & Parse</>}
+              </button>
+            </form>
+          </div>
+        </div>
+      );
+    }
+
+    /* ─────────────────── JOBS MANAGER ─────────────────── */
+    function JobsManager({ jobs, onJobCreated }) {
+      const [title, setTitle] = useState('');
+      const [description, setDescription] = useState('');
+      const [loading, setLoading] = useState(false);
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (!title || !description) return;
+        setLoading(true);
+        try {
+          const res = await fetch('/api/jobs', {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title, description })
+          });
+          if (!res.ok) throw new Error("Failed to create job");
+          setTitle(''); setDescription('');
+          toast('Job Description created successfully!', 'success');
+          onJobCreated();
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      return (
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 h-fit">
+            <h3 class="text-lg font-bold mb-1">Submit Job Description</h3>
+            <p class="text-slate-400 text-sm mb-5">Create a JD context that candidates will be scored against.</p>
+            <form onSubmit={handleSubmit} class="space-y-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Job Title</label>
+                <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Founding AI Engineer"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-slate-300 focus:outline-none focus:border-brand-500 text-sm" required />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Job Description</label>
+                <textarea value={description} onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Paste the full JD with required skills, responsibilities, and qualifications..."
+                  rows="9" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-slate-300 focus:outline-none focus:border-brand-500 text-sm font-sans" required></textarea>
+              </div>
+              <button type="submit" disabled={loading}
+                class="w-full py-3 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl transition-all flex items-center justify-center gap-2">
+                {loading ? <><Icon name="loader" className="w-4 h-4 animate-spin" /> Saving...</> : <><Icon name="plus" className="w-4 h-4" /> Create Job Context</>}
+              </button>
+            </form>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+            <h3 class="text-lg font-bold mb-5">Active Contexts ({jobs.length})</h3>
+            <div class="space-y-3 max-h-[500px] overflow-y-auto pr-1">
+              {jobs.length === 0 && <p class="text-slate-500 text-sm">No job descriptions yet.</p>}
+              {jobs.map(j => (
+                <div key={j.id} class="p-4 bg-slate-950 border border-slate-800 rounded-xl">
+                  <h4 class="font-bold text-slate-200 text-sm">{j.title}</h4>
+                  <p class="text-[10px] text-slate-600 mt-0.5 font-mono">ID: {j.id}</p>
+                  <p class="text-slate-400 text-xs mt-2.5 line-clamp-3 leading-relaxed whitespace-pre-wrap">{j.description}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    /* ─────────────────── SETTINGS MANAGER ─────────────────── */
+    function SettingsManager() {
+      const [smtpForm, setSmtpForm] = useState({
+        host: 'smtp.gmail.com',
+        port: 587,
+        username: 'hcjha05@gmail.com',
+        password: 'pipfvmkgotygjych',
+        sender_email: 'hcjha05@gmail.com'
+      });
+      const [loadingStatus, setLoadingStatus] = useState(true);
+      const [status, setStatus]   = useState({ smtp: { configured: false }, google_oauth: { connected: false, email: '' } });
+      const [saving, setSaving]   = useState(false);
+      const [testing, setTesting] = useState(false);
+
+      useEffect(() => {
+        Promise.all([
+          fetch('/api/settings/status').then(r => r.json()).catch(() => null),
+          fetch('/api/settings/smtp').then(r => r.json()).catch(() => null)
+        ]).then(([statusData, smtpData]) => {
+          if (statusData) setStatus(statusData);
+          if (smtpData?.configured) {
+            setSmtpForm(f => ({
+              ...f,
+              host: smtpData.host || '',
+              port: smtpData.port || 587,
+              username: smtpData.username || '',
+              sender_email: smtpData.sender_email || '',
+            }));
+          }
+          setLoadingStatus(false);
+        });
+      }, []);
+
+      const handleSave = async (e) => {
+        e.preventDefault();
+        setSaving(true);
+        try {
+          const res = await fetch('/api/settings/smtp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(smtpForm)
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'Failed to save');
+          toast('SMTP settings saved successfully!', 'success');
+          setStatus(s => ({ ...s, smtp: { configured: true, host: smtpForm.host } }));
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          setSaving(false);
+        }
+      };
+
+      const handleTest = async () => {
+        setTesting(true);
+        try {
+          const res = await fetch('/api/settings/smtp/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(smtpForm)
+          });
+          const data = await res.json();
+          toast(data.message, data.status === 'success' ? 'success' : 'error');
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          setTesting(false);
+        }
+      };
+
+      const handleDisconnectGoogle = async () => {
+        if (!confirm('Are you sure you want to disconnect your Google Account?')) return;
+        try {
+          const res = await fetch('/api/calendar/disconnect', { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'Failed to disconnect');
+          toast('Google account disconnected.', 'success');
+          setStatus(s => ({ ...s, google_oauth: { connected: false, email: '' } }));
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+
+      const handleResetProject = async () => {
+        if (!confirm('🚨 WARNING: This will permanently delete ALL data (candidates, JDs, settings, calendar integration) and reset the project. This cannot be undone!\n\nAre you sure you want to proceed?')) return;
+        const confirmPhrase = prompt('Please type "RESET" to confirm:');
+        if (confirmPhrase !== 'RESET') {
+          toast('Reset cancelled.', 'info');
+          return;
+        }
+        
+        try {
+          const res = await fetch('/api/settings/reset', { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'Reset failed');
+          toast('Project successfully reset! Reloading...', 'success', 4000);
+          setTimeout(() => {
+            window.location.reload();
+          }, 2000);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+
+      const inputCls = "w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-slate-300 focus:outline-none focus:border-brand-500 text-sm";
+
+      return (
+        <div class="max-w-2xl mx-auto space-y-6">
+          {/* Integration Status Cards */}
+          <div class="grid grid-cols-2 gap-4">
+            {[
+              { icon: 'mail', label: 'SMTP Email', sub: status.smtp.configured ? status.smtp.host : 'Not configured', ok: status.smtp.configured },
+              { icon: 'calendar', label: 'Google OAuth2', sub: status.google_oauth.connected ? (status.google_oauth.email || 'Connected') : 'Auto-schedule interviews', ok: status.google_oauth.connected },
+            ].map(item => (
+              <div key={item.label} class="p-4 bg-slate-900 border border-slate-800 rounded-2xl flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                  <div class={`p-2 rounded-lg ${item.ok ? 'bg-emerald-500/10' : 'bg-slate-800'}`}>
+                    <Icon name={item.icon} className={`w-5 h-5 ${item.ok ? 'text-emerald-400' : 'text-slate-400'}`} />
+                  </div>
+                  <div>
+                    <p class="text-sm font-semibold text-slate-200">{item.label}</p>
+                    <p class="text-xs text-slate-500 truncate max-w-[120px]">{item.sub}</p>
+                  </div>
+                </div>
+                <span class={`px-2 py-0.5 rounded text-[11px] font-bold border ${item.ok ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400' : 'bg-slate-800 border-slate-700 text-slate-500'}`}>
+                  {item.ok ? 'Connected' : 'Not Set'}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {/* SMTP Configuration Form */}
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+            <h3 class="text-lg font-bold mb-1">SMTP Email Configuration</h3>
+            <p class="text-slate-400 text-sm mb-6">Configure outbound email to send test links and interview invitations.</p>
+            <form onSubmit={handleSave} class="space-y-4">
+              <div class="grid grid-cols-2 gap-4">
+                <div class="col-span-2 sm:col-span-1">
+                  <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">SMTP Host</label>
+                  <input type="text" value={smtpForm.host} onChange={e => setSmtpForm(f => ({...f, host: e.target.value}))}
+                    placeholder="smtp.gmail.com" class={inputCls} required />
+                </div>
+                <div class="col-span-2 sm:col-span-1">
+                  <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Port</label>
+                  <input type="number" value={smtpForm.port} onChange={e => setSmtpForm(f => ({...f, port: parseInt(e.target.value)}))}
+                    placeholder="587" class={inputCls} required />
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Username / Email</label>
+                <input type="email" value={smtpForm.username} onChange={e => setSmtpForm(f => ({...f, username: e.target.value}))}
+                  placeholder="recruiter@yourcompany.com" class={inputCls} required />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Password / App Password</label>
+                <input type="password" value={smtpForm.password} onChange={e => setSmtpForm(f => ({...f, password: e.target.value}))}
+                  placeholder="••••••••••••••••" class={inputCls} required />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Sender Display Email</label>
+                <input type="email" value={smtpForm.sender_email} onChange={e => setSmtpForm(f => ({...f, sender_email: e.target.value}))}
+                  placeholder="noreply@yourcompany.com" class={inputCls} required />
+              </div>
+              <div class="flex gap-3 pt-2">
+                <button type="button" onClick={handleTest} disabled={testing}
+                  class="flex-1 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl transition-all flex items-center justify-center gap-2 text-sm border border-slate-700">
+                  {testing ? <><Icon name="loader" className="w-4 h-4 animate-spin" /> Testing...</> : <><Icon name="zap" className="w-4 h-4" /> Test Connection</>}
+                </button>
+                <button type="submit" disabled={saving}
+                  class="flex-1 py-3 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl transition-all flex items-center justify-center gap-2 text-sm">
+                  {saving ? <><Icon name="loader" className="w-4 h-4 animate-spin" /> Saving...</> : <><Icon name="save" className="w-4 h-4" /> Save Settings</>}
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Google OAuth Controls */}
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+            <div class="flex items-center justify-between mb-4">
+              <div class="flex items-center gap-3">
+                <div class={`p-2 rounded-lg ${status.google_oauth.connected ? 'bg-emerald-500/10' : 'bg-slate-800'}`}>
+                  <Icon name="calendar" className={`w-5 h-5 ${status.google_oauth.connected ? 'text-emerald-400' : 'text-slate-400'}`} />
+                </div>
+                <div>
+                  <h3 class="text-lg font-bold text-slate-200">Google Calendar OAuth2</h3>
+                  <p class="text-slate-400 text-xs mt-1">
+                    {status.google_oauth.connected 
+                      ? `Connected as ${status.google_oauth.email || 'Google User'}`
+                      : 'Connect Google Calendar to auto-create Google Meet links when scheduling interviews.'}
+                  </p>
+                </div>
+              </div>
+              <span class={`px-2 py-0.5 rounded text-[11px] font-bold border ${status.google_oauth.connected ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400' : 'bg-slate-800 border-slate-700 text-slate-500'}`}>
+                {status.google_oauth.connected ? 'Connected' : 'Not Set'}
+              </span>
+            </div>
+            
+            {status.google_oauth.connected ? (
+              <button 
+                type="button" 
+                onClick={handleDisconnectGoogle}
+                class="py-2.5 px-4 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 font-bold rounded-xl text-xs transition-all flex items-center gap-1.5"
+              >
+                <Icon name="log-out" className="w-3.5 h-3.5" /> Disconnect Google Account
+              </button>
+            ) : (
+              <a 
+                href="/api/calendar/login"
+                class="inline-flex py-2.5 px-4 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl text-xs transition-all items-center gap-1.5 shadow-lg shadow-brand-500/25"
+              >
+                <Icon name="link" className="w-3.5 h-3.5" /> Connect Google Account
+              </a>
+            )}
+          </div>
+
+          {/* Danger Zone / Reset Project */}
+          <div class="bg-rose-950/20 border border-rose-500/20 rounded-2xl p-6">
+            <h3 class="text-lg font-bold text-rose-400 mb-1">Danger Zone</h3>
+            <p class="text-slate-400 text-sm mb-6">Resetting the project will permanently delete all candidates, job descriptions, settings, and Google login states.</p>
+            <button 
+              type="button" 
+              onClick={handleResetProject}
+              class="py-3 px-6 bg-rose-500 hover:bg-rose-600 text-white font-bold rounded-xl text-sm transition-all flex items-center justify-center gap-2"
+            >
+              <Icon name="trash" className="w-4 h-4" /> Reset Project & Database
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+
+    /* ─────────────────── MAIN APP ─────────────────── */
+    function App() {
+      const [activeTab, setActiveTab]               = useState('pipeline');
+      const [candidates, setCandidates]             = useState([]);
+      const [jobs, setJobs]                         = useState([]);
+      const [activeJob, setActiveJob]               = useState(null);
+      const [selectedCandidate, setSelectedCandidate] = useState(null);
+      const [drawerOpen, setDrawerOpen]             = useState(false);
+      const [loading, setLoading]                   = useState(false);
+      const [pipelineRunning, setPipelineRunning]   = useState(false);
+      const pollRef = useRef(null);
+
+      const { toasts, removeToast } = useToast();
+
       useEffect(() => {
         fetchJobs();
+        
+        // Parse redirect parameters from OAuth flow
+        const params = new URLSearchParams(window.location.search);
+        const tabParam = params.get('tab');
+        if (tabParam) {
+          setActiveTab(tabParam);
+        }
+        if (params.get('google_connected') === 'true') {
+          window.history.replaceState({}, document.title, window.location.pathname);
+          toast('Google Calendar successfully connected!', 'success');
+        }
+        if (params.get('google_error') === 'true') {
+          window.history.replaceState({}, document.title, window.location.pathname);
+          toast('Failed to connect Google account.', 'error');
+        }
       }, []);
 
       useEffect(() => {
-        if (activeJob) {
-          fetchCandidates(activeJob.id);
-        } else {
-          setCandidates([]);
-        }
+        if (activeJob) fetchCandidates(activeJob.id);
+        else setCandidates([]);
       }, [activeJob]);
+
+      // Auto-refresh every 8s while pipeline is running
+      useEffect(() => {
+        if (pipelineRunning && activeJob) {
+          pollRef.current = setInterval(() => fetchCandidates(activeJob.id), 8000);
+        } else {
+          clearInterval(pollRef.current);
+        }
+        return () => clearInterval(pollRef.current);
+      }, [pipelineRunning, activeJob]);
 
       const fetchJobs = async () => {
         try {
           const res = await fetch('/api/jobs');
-          if (!res.ok) throw new Error("Failed to fetch jobs");
+          if (!res.ok) return;
           const data = await res.json();
           setJobs(data);
-          if (data.length > 0 && !activeJob) {
-            setActiveJob(data[0]);
-          }
-        } catch (err) {
-          console.error(err);
-        }
+          if (data.length > 0 && !activeJob) setActiveJob(data[0]);
+        } catch {}
       };
 
       const fetchCandidates = async (jobId) => {
         setLoading(true);
         try {
           const res = await fetch(`/api/candidates?job_id=${jobId}`);
-          if (!res.ok) throw new Error("Failed to fetch candidates");
+          if (!res.ok) throw new Error('Failed to fetch');
           const data = await res.json();
           setCandidates(data);
-        } catch (err) {
-          setError("Error loading candidates list.");
-          console.error(err);
+          // Auto-stop polling if all candidates are scored
+          const pending = data.filter(c => !['AI_SCORED','SHORTLISTED','TEST_SCORED','TEST_SENT','INTERVIEW_SCHEDULED'].includes(c.status));
+          if (pending.length === 0) setPipelineRunning(false);
+        } catch {
+          toast('Error loading candidates.', 'error');
         } finally {
           setLoading(false);
+        }
+      };
+
+      const handleRunPipeline = async () => {
+        if (!activeJob) return;
+        setPipelineRunning(true);
+        try {
+          const res = await fetch(`/api/pipeline/run?job_id=${activeJob.id}`, { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'Failed to start pipeline');
+          toast(`🚀 Pipeline started for ${data.count} candidates. Auto-refreshing…`, 'success', 6000);
+        } catch (err) {
+          toast(err.message, 'error');
+          setPipelineRunning(false);
         }
       };
 
       const handleSelectCandidate = async (id) => {
         try {
           const res = await fetch(`/api/candidates/${id}`);
-          if (!res.ok) throw new Error("Failed to fetch candidate details");
+          if (!res.ok) throw new Error('Failed to fetch details');
           const data = await res.json();
           setSelectedCandidate(data);
-          setDetailDrawerOpen(true);
+          setDrawerOpen(true);
         } catch (err) {
-          alert("Error fetching candidate detailed analysis: " + err.message);
+          toast(err.message, 'error');
         }
       };
 
-      // Pipeline stages configuration
+      const handleCandidateUpdate = () => {
+        if (activeJob) {
+          fetchCandidates(activeJob.id);
+          if (selectedCandidate) handleSelectCandidate(selectedCandidate.id);
+        }
+      };
+
       const STAGES = [
-        { key: 'UPLOADED', label: 'Uploaded' },
-        { key: 'RESUME_PROCESSED', label: 'Resume Processed' },
-        { key: 'GITHUB_ANALYZED', label: 'GitHub Analyzed' },
-        { key: 'AI_SCORED', label: 'AI Scored' },
-        { key: 'SHORTLISTED', label: 'Shortlisted' },
-        { key: 'TEST_SENT', label: 'Test Sent' },
-        { key: 'TEST_SCORED', label: 'Test Scored' },
-        { key: 'INTERVIEW_SCHEDULED', label: 'Scheduled' }
+        { key: 'UPLOADED',            label: 'Uploaded',          color: 'text-slate-400' },
+        { key: 'RESUME_PROCESSED',    label: 'Resume Processed',  color: 'text-blue-400' },
+        { key: 'GITHUB_ANALYZED',     label: 'GitHub Analyzed',   color: 'text-sky-400' },
+        { key: 'AI_SCORED',           label: 'AI Scored',         color: 'text-brand-400' },
+        { key: 'SHORTLISTED',         label: 'Shortlisted',       color: 'text-emerald-400' },
+        { key: 'TEST_SENT',           label: 'Test Sent',         color: 'text-amber-400' },
+        { key: 'TEST_SCORED',         label: 'Test Scored',       color: 'text-teal-400' },
+        { key: 'INTERVIEW_SCHEDULED', label: 'Scheduled',         color: 'text-pink-400' },
+      ];
+
+      const navItems = [
+        { key: 'pipeline', label: 'Recruitment Pipeline', icon: 'kanban' },
+        { key: 'upload',   label: 'Upload Center',         icon: 'upload-cloud' },
+        { key: 'jobs',     label: 'Job Descriptions',      icon: 'briefcase' },
+        { key: 'settings', label: 'Settings',              icon: 'settings' },
       ];
 
       return (
         <div class="flex h-screen overflow-hidden bg-slate-950">
-          
-          <!-- SIDEBAR -->
-          <aside class="w-64 bg-slate-900 border-r border-slate-800 flex flex-col justify-between">
+          {/* SIDEBAR */}
+          <aside class="w-64 bg-slate-900 border-r border-slate-800 flex flex-col justify-between flex-shrink-0">
             <div>
-              <div class="h-16 flex items-center px-6 border-b border-slate-800">
+              <div class="h-16 flex items-center px-6 border-b border-slate-800 gap-2">
                 <span class="text-xl font-bold tracking-tight text-brand-500">Visl AI Labs</span>
-                <span class="ml-2 text-xs bg-brand-500/10 text-brand-500 px-2 py-0.5 rounded font-mono border border-brand-500/20">v2.0</span>
+                <span class="text-xs bg-brand-500/10 text-brand-500 px-2 py-0.5 rounded font-mono border border-brand-500/20">v2.0</span>
               </div>
-              
-              <!-- NAVIGATION LINKS -->
               <nav class="mt-6 px-4 space-y-1">
-                <button 
-                  onClick={() => setActiveTab('pipeline')}
-                  class={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all ${activeTab === 'pipeline' ? 'bg-brand-500 text-white shadow-lg shadow-brand-500/20' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'}`}
-                >
-                  <Icon name="kanban" className="w-5 h-5" />
-                  Recruitment Pipeline
-                </button>
-                <button 
-                  onClick={() => setActiveTab('upload')}
-                  class={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all ${activeTab === 'upload' ? 'bg-brand-500 text-white shadow-lg shadow-brand-500/20' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'}`}
-                >
-                  <Icon name="upload-cloud" className="w-5 h-5" />
-                  Upload Center
-                </button>
-                <button 
-                  onClick={() => setActiveTab('jobs')}
-                  class={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all ${activeTab === 'jobs' ? 'bg-brand-500 text-white shadow-lg shadow-brand-500/20' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'}`}
-                >
-                  <Icon name="briefcase" className="w-5 h-5" />
-                  Job Descriptions
-                </button>
-                <button 
-                  onClick={() => setActiveTab('settings')}
-                  class={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all ${activeTab === 'settings' ? 'bg-brand-500 text-white shadow-lg shadow-brand-500/20' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'}`}
-                >
-                  <Icon name="settings" className="w-5 h-5" />
-                  Settings & Integrations
-                </button>
+                {navItems.map(item => (
+                  <button key={item.key} id={`nav-${item.key}`} onClick={() => setActiveTab(item.key)}
+                    class={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all ${activeTab === item.key ? 'bg-brand-500 text-white shadow-lg shadow-brand-500/20' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'}`}>
+                    <Icon name={item.icon} className="w-4 h-4" />
+                    {item.label}
+                  </button>
+                ))}
               </nav>
             </div>
-
-            <!-- JOB CONTEXT INDICATOR -->
+            {/* Active Job Indicator */}
             <div class="p-4 border-t border-slate-800">
               <div class="text-xs text-slate-500 uppercase tracking-wider font-semibold mb-2">Active Job Context</div>
               {activeJob ? (
                 <div class="p-3 bg-slate-950 border border-slate-800 rounded-xl">
                   <div class="text-sm font-semibold truncate text-slate-200">{activeJob.title}</div>
-                  <div class="text-xs text-slate-500 mt-1 truncate">ID: {activeJob.id.substring(0, 8)}...</div>
+                  <div class="text-[10px] text-slate-600 mt-1 font-mono truncate">ID: {activeJob.id?.substring(0, 12)}…</div>
                 </div>
               ) : (
-                <div class="text-xs text-rose-400 p-2 bg-rose-500/10 rounded-lg border border-rose-500/20">
-                  No active Job Description. Create one in the Job Descriptions tab!
-                </div>
+                <div class="text-xs text-rose-400 p-2 bg-rose-500/10 rounded-lg border border-rose-500/20">No active job. Create one first.</div>
               )}
             </div>
           </aside>
 
-          <!-- MAIN WORKSPACE CONTENT -->
+          {/* MAIN CONTENT */}
           <main class="flex-1 flex flex-col overflow-hidden bg-slate-950">
-            <header class="h-16 border-b border-slate-800 flex items-center justify-between px-8 bg-slate-900/50 backdrop-blur-md">
-              <h2 class="text-lg font-bold text-slate-200 uppercase tracking-wide">
-                {activeTab === 'pipeline' && "Recruitment Pipeline"}
-                {activeTab === 'upload' && "Upload Data & Results"}
-                {activeTab === 'jobs' && "Manage Job Descriptions"}
-                {activeTab === 'settings' && "Integrations & Setup"}
-              </h2>
-
-              <div class="flex items-center gap-4">
+            {/* Top Header */}
+            <header class="h-16 border-b border-slate-800 flex items-center justify-between px-8 bg-slate-900/50 backdrop-blur-md flex-shrink-0">
+              <h1 class="text-base font-bold text-slate-200 uppercase tracking-wide">
+                {navItems.find(n => n.key === activeTab)?.label}
+              </h1>
+              <div class="flex items-center gap-3">
                 {activeTab === 'pipeline' && activeJob && (
-                  <button 
-                    onClick={() => fetchCandidates(activeJob.id)}
-                    class="p-2 text-slate-400 hover:text-slate-100 bg-slate-800 border border-slate-700 rounded-xl transition-all"
-                    title="Refresh Data"
-                  >
-                    <Icon name="refresh-cw" className="w-4 h-4" />
-                  </button>
+                  <>
+                    <button onClick={() => fetchCandidates(activeJob.id)} id="refresh-btn"
+                      class="p-2 text-slate-400 hover:text-slate-100 bg-slate-800 border border-slate-700 rounded-xl transition-all" title="Refresh">
+                      <Icon name="refresh-cw" className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+                    </button>
+                    <button onClick={handleRunPipeline} disabled={pipelineRunning} id="run-pipeline-btn"
+                      class={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-lg ${
+                        pipelineRunning
+                          ? 'bg-brand-500/20 text-brand-400 border border-brand-500/30 cursor-not-allowed'
+                          : 'bg-brand-500 hover:bg-brand-600 text-white shadow-brand-500/25'
+                      }`}>
+                      {pipelineRunning
+                        ? <><Icon name="loader" className="w-4 h-4 animate-spin" /> Running Pipeline…</>
+                        : <><Icon name="play" className="w-4 h-4" /> Run AI Pipeline</>}
+                    </button>
+                  </>
                 )}
                 <div class="flex items-center gap-2">
-                  <div class="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse"></div>
-                  <span class="text-xs text-slate-400 font-medium">Dashboard Online</span>
+                  <div class="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></div>
+                  <span class="text-xs text-slate-400 font-medium">Online</span>
                 </div>
               </div>
             </header>
 
-            <div class="flex-1 overflow-auto p-8">
-              
-              {/* TAB 1: KANBAN PIPELINE BOARD */}
+            {/* Page Content */}
+            <div class="flex-1 overflow-auto p-6">
+              {/* PIPELINE TAB */}
               {activeTab === 'pipeline' && (
-                <div class="h-full flex flex-col gap-6">
-                  {loading && candidates.length === 0 ? (
-                    <div class="flex-1 flex items-center justify-center">
-                      <div class="text-slate-400 animate-pulse">Loading screening pipeline data...</div>
-                    </div>
-                  ) : candidates.length === 0 ? (
+                <div class="h-full flex flex-col">
+                  {candidates.length === 0 && !loading ? (
                     <div class="flex-1 flex flex-col items-center justify-center border border-dashed border-slate-800 rounded-2xl p-12 text-center bg-slate-900/20">
                       <Icon name="users" className="w-12 h-12 text-slate-600 mb-4" />
-                      <h3 class="text-lg font-bold mb-2">No Candidates Found</h3>
-                      <p class="text-slate-400 max-w-sm mb-6">Upload a CSV/XLSX sheet of candidate responses to initialize the pipeline board.</p>
-                      <button 
-                        onClick={() => setActiveTab('upload')} 
-                        class="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 rounded-xl text-sm font-semibold transition-all"
-                      >
+                      <h2 class="text-lg font-bold mb-2">Pipeline Empty</h2>
+                      <p class="text-slate-400 max-w-sm mb-6 text-sm">Upload a candidate spreadsheet to populate the screening board, then run the AI pipeline.</p>
+                      <button onClick={() => setActiveTab('upload')} id="go-to-upload-btn"
+                        class="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 rounded-xl text-sm font-semibold transition-all">
                         Go to Upload Center
                       </button>
                     </div>
                   ) : (
-                    <div class="flex-1 flex gap-4 overflow-x-auto pb-4">
+                    <div class="flex gap-4 overflow-x-auto pb-4 h-full">
                       {STAGES.map(stage => {
-                        const stageCandidates = candidates.filter(c => c.status === stage.key);
+                        const cols = candidates.filter(c => c.status === stage.key);
                         return (
-                          <div key={stage.key} class="flex-shrink-0 w-80 bg-slate-900/50 border border-slate-800 rounded-2xl flex flex-col overflow-hidden max-h-full">
-                            <div class="px-4 py-3.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
-                              <span class="text-sm font-bold text-slate-300">{stage.label}</span>
-                              <span class="text-xs bg-slate-800 px-2 py-0.5 rounded font-bold text-slate-400">
-                                {stageCandidates.length}
-                              </span>
+                          <div key={stage.key} class="kanban-col flex-shrink-0 bg-slate-900/40 border border-slate-800 rounded-2xl flex flex-col overflow-hidden">
+                            <div class="px-4 py-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between flex-shrink-0">
+                              <span class={`text-xs font-bold uppercase tracking-wide ${stage.color}`}>{stage.label}</span>
+                              <span class="text-xs bg-slate-800 px-2 py-0.5 rounded font-bold text-slate-400">{cols.length}</span>
                             </div>
-                            <div class="flex-1 overflow-y-auto p-3 space-y-3">
-                              {stageCandidates.map(candidate => (
-                                <div 
-                                  key={candidate.id}
-                                  onClick={() => handleSelectCandidate(candidate.id)}
-                                  class="p-4 bg-slate-900 border border-slate-800 rounded-xl cursor-pointer hover:border-brand-500 hover:shadow-lg hover:shadow-brand-500/5 transition-all group"
-                                >
-                                  <div class="flex items-start justify-between mb-2">
-                                    <h4 class="font-semibold text-sm text-slate-200 group-hover:text-brand-500 truncate max-w-[80%]">
-                                      {candidate.name}
-                                    </h4>
-                                    {candidate.composite_score !== null && (
-                                      <span class="text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded">
-                                        {Math.round(candidate.composite_score)}
+                            <div class="flex-1 overflow-y-auto p-3 space-y-2.5">
+                              {cols.map(c => (
+                                <div key={c.id} onClick={() => handleSelectCandidate(c.id)}
+                                  class="p-3.5 bg-slate-900 border border-slate-800 rounded-xl cursor-pointer hover:border-brand-500/60 hover:shadow-lg hover:shadow-brand-500/5 transition-all group card-enter">
+                                  <div class="flex items-start justify-between mb-1.5">
+                                    <h4 class="font-semibold text-sm text-slate-200 group-hover:text-brand-400 transition-colors truncate max-w-[75%]">{c.name}</h4>
+                                    {c.composite_score !== null && (
+                                      <span class="text-[11px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded flex-shrink-0">
+                                        {Math.round(c.composite_score)}
                                       </span>
                                     )}
                                   </div>
-                                  <div class="text-xs text-slate-500 truncate mb-3">{candidate.college}</div>
-                                  <div class="flex items-center justify-between text-[11px] text-slate-400">
-                                    <span class="px-1.5 py-0.5 bg-slate-800 rounded text-slate-300 border border-slate-700/50">{candidate.branch}</span>
-                                    {candidate.resume_status === 'DOWNLOADED' && (
-                                      <span class="text-blue-400 flex items-center gap-1 font-medium">
-                                        <div class="w-1.5 h-1.5 bg-blue-500 rounded-full"></div> Resume
-                                      </span>
+                                  <p class="text-[11px] text-slate-500 truncate mb-2.5">{c.college}</p>
+                                  <div class="flex items-center justify-between">
+                                    <span class="text-[10px] px-1.5 py-0.5 bg-slate-800 rounded text-slate-400 border border-slate-700/50">{c.branch}</span>
+                                    {c.resume_status === 'EXTRACTED' && (
+                                      <div class="flex items-center gap-1 text-[10px] text-emerald-400">
+                                        <div class="w-1.5 h-1.5 bg-emerald-500 rounded-full"></div> Resume
+                                      </div>
                                     )}
                                   </div>
                                 </div>
@@ -312,398 +1427,23 @@
                 </div>
               )}
 
-              {/* TAB 2: UPLOAD CENTER */}
-              {activeTab === 'upload' && (
-                <UploadCenter onUploadSuccess={() => { fetchJobs(); if (activeJob) fetchCandidates(activeJob.id); }} jobs={jobs} activeJob={activeJob} setActiveJob={setActiveJob} />
-              )}
-
-              {/* TAB 3: JOBS CONFIGURATION */}
-              {activeTab === 'jobs' && (
-                <JobsManager jobs={jobs} onJobCreated={() => { fetchJobs(); }} />
-              )}
-
-              {/* TAB 4: SETTINGS & INTEGRATIONS */}
-              {activeTab === 'settings' && (
-                <SettingsManager />
-              )}
-
+              {activeTab === 'upload'   && <UploadCenter onUploadSuccess={() => { fetchJobs(); if (activeJob) fetchCandidates(activeJob.id); }} jobs={jobs} activeJob={activeJob} setActiveJob={setActiveJob} />}
+              {activeTab === 'jobs'     && <JobsManager jobs={jobs} onJobCreated={fetchJobs} />}
+              {activeTab === 'settings' && <SettingsManager />}
             </div>
           </main>
 
-          {/* CANDIDATE DETAIL DRAWER */}
-          {detailDrawerOpen && selectedCandidate && (
-            <CandidateDrawer 
-              candidate={selectedCandidate} 
-              onClose={() => setDetailDrawerOpen(false)} 
-              onShortlistUpdate={() => { fetchCandidates(activeJob.id); handleSelectCandidate(selectedCandidate.id); }} 
+          {/* Candidate Detail Drawer */}
+          {drawerOpen && selectedCandidate && (
+            <CandidateDrawer
+              candidate={selectedCandidate}
+              onClose={() => setDrawerOpen(false)}
+              onUpdate={handleCandidateUpdate}
             />
           )}
 
-        </div>
-      );
-    }
-
-    // UPLOAD CENTER COMPONENT
-    function UploadCenter({ onUploadSuccess, jobs, activeJob, setActiveJob }) {
-      const [uploadType, setUploadType] = useState('candidates'); // candidates, test-results
-      const [file, setFile] = useState(null);
-      const [uploading, setUploading] = useState(false);
-      const [resultMessage, setResultMessage] = useState(null);
-
-      const handleFileChange = (e) => {
-        if (e.target.files.length > 0) {
-          setFile(e.target.files[0]);
-        }
-      };
-
-      const handleUpload = async (e) => {
-        e.preventDefault();
-        if (!file) return;
-        setUploading(true);
-        setResultMessage(null);
-
-        const formData = new FormData();
-        formData.append("file", file);
-        if (uploadType === 'candidates' && activeJob) {
-          formData.append("job_id", activeJob.id);
-        }
-
-        const endpoint = uploadType === 'candidates' ? '/api/upload/candidates' : '/api/upload/test-results';
-
-        try {
-          const res = await fetch(endpoint, {
-            method: "POST",
-            body: formData
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.detail || "Upload failed");
-          setResultMessage({ success: true, text: data.message });
-          setFile(null);
-          onUploadSuccess();
-        } catch (err) {
-          setResultMessage({ success: false, text: err.message });
-        } finally {
-          setUploading(false);
-        }
-      };
-
-      return (
-        <div class="max-w-2xl mx-auto space-y-8">
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-            <h3 class="text-lg font-bold mb-4">Ingest Dataset</h3>
-            <p class="text-slate-400 text-sm mb-6">Auto-detect files. Ingest recruiter spreadsheets directly into database tables.</p>
-
-            <form onSubmit={handleUpload} class="space-y-6">
-              <!-- Upload Type Toggle -->
-              <div>
-                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Dataset Type</label>
-                <div class="grid grid-cols-2 gap-3">
-                  <button 
-                    type="button"
-                    onClick={() => setUploadType('candidates')}
-                    class={`p-3 rounded-xl border text-sm font-semibold transition-all ${uploadType === 'candidates' ? 'bg-brand-500/10 border-brand-500 text-brand-400' : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'}`}
-                  >
-                    Candidate Master Responses
-                  </button>
-                  <button 
-                    type="button"
-                    onClick={() => setUploadType('test-results')}
-                    class={`p-3 rounded-xl border text-sm font-semibold transition-all ${uploadType === 'test-results' ? 'bg-brand-500/10 border-brand-500 text-brand-400' : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'}`}
-                  >
-                    Test Scores Sheet
-                  </button>
-                </div>
-              </div>
-
-              {/* Job selection for candidate upload */}
-              {uploadType === 'candidates' && (
-                <div>
-                  <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Evaluate Against Job Description</label>
-                  {jobs.length > 0 ? (
-                    <select 
-                      value={activeJob ? activeJob.id : ''} 
-                      onChange={(e) => setActiveJob(jobs.find(j => j.id === e.target.value))}
-                      class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-slate-300 focus:outline-none focus:border-brand-500"
-                    >
-                      {jobs.map(j => (
-                        <option key={j.id} value={j.id}>{j.title}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div class="text-xs text-rose-400 p-2 bg-rose-500/10 rounded-lg border border-rose-500/20">
-                      No active Jobs available. Please submit a Job Description first.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <!-- File Drag Drop Zone -->
-              <div>
-                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Select Spreadsheet (CSV or Excel)</label>
-                <div class="border-2 border-dashed border-slate-800 rounded-2xl p-8 text-center hover:border-brand-500/50 transition-all bg-slate-950/50 relative">
-                  <input 
-                    type="file" 
-                    onChange={handleFileChange}
-                    accept=".csv, .xlsx, .xls"
-                    class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                  <Icon name="upload-cloud" className="w-10 h-10 text-slate-500 mx-auto mb-4" />
-                  <p class="text-sm font-semibold mb-1">
-                    {file ? file.name : "Drag & Drop files here, or click to browse"}
-                  </p>
-                  <p class="text-xs text-slate-500">Supports CSV, XLSX or XLS formats</p>
-                </div>
-              </div>
-
-              {/* Result Message */}
-              {resultMessage && (
-                <div class={`p-4 rounded-xl border text-sm flex gap-3 items-center ${resultMessage.success ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-rose-500/10 border-rose-500/20 text-rose-400'}`}>
-                  <Icon name={resultMessage.success ? 'check-circle' : 'alert-circle'} />
-                  <span>{resultMessage.text}</span>
-                </div>
-              )}
-
-              <!-- Submit Button -->
-              <button 
-                type="submit"
-                disabled={!file || uploading}
-                class="w-full py-3 bg-brand-500 hover:bg-brand-600 disabled:bg-slate-800 disabled:text-slate-600 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg transition-all"
-              >
-                {uploading ? "Ingesting dataset..." : "Upload & Parse"}
-              </button>
-
-            </form>
-          </div>
-        </div>
-      );
-    }
-
-    // JOBS MANAGER COMPONENT
-    function JobsManager({ jobs, onJobCreated }) {
-      const [title, setTitle] = useState('');
-      const [description, setDescription] = useState('');
-      const [loading, setLoading] = useState(false);
-
-      const handleSubmit = async (e) => {
-        e.preventDefault();
-        if (!title || !description) return;
-        setLoading(true);
-
-        try {
-          const res = await fetch('/api/jobs', {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title, description })
-          });
-          if (!res.ok) throw new Error("Failed to create job");
-          setTitle('');
-          setDescription('');
-          onJobCreated();
-          alert("Job Description submitted successfully.");
-        } catch (err) {
-          alert("Error: " + err.message);
-        } finally {
-          setLoading(false);
-        }
-      };
-
-      return (
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
-          
-          <!-- Submit JD Form -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 h-fit">
-            <h3 class="text-lg font-bold mb-4">Submit Job Description</h3>
-            <p class="text-slate-400 text-sm mb-6">Create job evaluation contexts by pasting or submitting job descriptions.</p>
-            
-            <form onSubmit={handleSubmit} class="space-y-4">
-              <div>
-                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Job Title</label>
-                <input 
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Founding AI Engineer"
-                  class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-slate-300 focus:outline-none focus:border-brand-500"
-                  required
-                />
-              </div>
-
-              <div>
-                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Job Description (JD)</label>
-                <textarea 
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Paste skills, requirements, and responsibilities details here..."
-                  rows="8"
-                  class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-slate-300 focus:outline-none focus:border-brand-500 font-sans"
-                  required
-                ></textarea>
-              </div>
-
-              <button 
-                type="submit"
-                disabled={loading}
-                class="w-full py-3 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-lg transition-all"
-              >
-                {loading ? "Saving JD..." : "Create Job Context"}
-              </button>
-            </form>
-          </div>
-
-          <!-- Existing JDs List -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-            <h3 class="text-lg font-bold mb-4">Active Job Contexts ({jobs.length})</h3>
-            <div class="space-y-4 max-h-[450px] overflow-y-auto pr-2">
-              {jobs.map(j => (
-                <div key={j.id} class="p-4 bg-slate-950 border border-slate-800 rounded-xl">
-                  <h4 class="font-bold text-slate-200">{j.title}</h4>
-                  <p class="text-xs text-slate-500 mt-1">ID: {j.id}</p>
-                  <p class="text-slate-400 text-sm mt-3 line-clamp-3 leading-relaxed whitespace-pre-wrap">{j.description}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    // SETTINGS MANAGER COMPONENT
-    function SettingsManager() {
-      // Basic state for testing settings tab health
-      return (
-        <div class="max-w-2xl mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6">
-          <h3 class="text-lg font-bold mb-4">SMTP & Google OAuth Settings</h3>
-          <p class="text-slate-400 text-sm mb-6">Integrate your active credentials and APIs here to unlock mailers and calendar auto-scheduling.</p>
-          <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 mb-6 flex items-center justify-between">
-            <div class="flex items-center gap-3">
-              <Icon name="mail" class="text-brand-400" />
-              <div>
-                <h4 class="font-semibold text-slate-200">SMTP Server config</h4>
-                <p class="text-xs text-slate-500">Recruiter sender mail setup</p>
-              </div>
-            </div>
-            <span class="px-2 py-0.5 rounded text-xs bg-slate-800 text-slate-400 border border-slate-700">Not Configured</span>
-          </div>
-
-          <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
-            <div class="flex items-center gap-3">
-              <Icon name="calendar" class="text-brand-400" />
-              <div>
-                <h4 class="font-semibold text-slate-200">Google Calendar OAuth2</h4>
-                <p class="text-xs text-slate-500">Auto-create Google Meet links</p>
-              </div>
-            </div>
-            <span class="px-2 py-0.5 rounded text-xs bg-slate-800 text-slate-400 border border-slate-700">Disconnected</span>
-          </div>
-        </div>
-      );
-    }
-
-    // CANDIDATE DRAWER SIDE-OVER
-    function CandidateDrawer({ candidate, onClose, onShortlistUpdate }) {
-      const [shortlisting, setShortlisting] = useState(false);
-
-      const handleShortlist = async () => {
-        setShortlisting(true);
-        try {
-          const res = await fetch(`/api/candidates/${candidate.id}/shortlist`, {
-            method: "POST"
-          });
-          if (!res.ok) throw new Error("Failed to shortlist candidate");
-          onShortlistUpdate();
-        } catch (err) {
-          alert("Error: " + err.message);
-        } finally {
-          setShortlisting(false);
-        }
-      };
-
-      return (
-        <div class="fixed inset-y-0 right-0 w-[550px] bg-slate-900 border-l border-slate-800 shadow-2xl flex flex-col z-50 animate-in slide-in-from-right duration-300">
-          <!-- Drawer Header -->
-          <div class="h-16 px-6 border-b border-slate-800 flex items-center justify-between bg-slate-900/80 backdrop-blur">
-            <div class="flex items-center gap-3">
-              <h3 class="font-bold text-lg text-slate-200 truncate max-w-[300px]">{candidate.name}</h3>
-              <span class={`px-2 py-0.5 rounded text-xs font-semibold ${candidate.status === 'SHORTLISTED' ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'bg-slate-800 text-slate-400'}`}>
-                {candidate.status}
-              </span>
-            </div>
-            <button onClick={onClose} class="text-slate-400 hover:text-slate-100 p-1.5 hover:bg-slate-800 rounded-xl transition-all">
-              <Icon name="x" className="w-5 h-5" />
-            </button>
-          </div>
-
-          <!-- Drawer Body -->
-          <div class="flex-1 overflow-y-auto p-6 space-y-6">
-            <!-- Basic Details Card -->
-            <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl">
-              <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Academic & Ingestion</h4>
-              <div class="grid grid-cols-2 gap-4 text-sm">
-                <div>
-                  <span class="text-slate-400 block text-xs">Email</span>
-                  <span class="text-slate-200 font-medium truncate block">{candidate.email}</span>
-                </div>
-                <div>
-                  <span class="text-slate-400 block text-xs">College</span>
-                  <span class="text-slate-200 font-medium block truncate">{candidate.college}</span>
-                </div>
-                <div>
-                  <span class="text-slate-400 block text-xs">Branch</span>
-                  <span class="text-slate-200 font-medium block">{candidate.branch}</span>
-                </div>
-                <div>
-                  <span class="text-slate-400 block text-xs">CGPA</span>
-                  <span class="text-slate-200 font-bold block">{candidate.cgpa !== null ? candidate.cgpa : 'N/A'}</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- Ingestion Materials -->
-            <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl space-y-4">
-              <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Candidate Materials</h4>
-              {candidate.resume_drive_link && (
-                <div class="flex justify-between items-center text-sm p-2 bg-slate-900 border border-slate-800 rounded-lg">
-                  <span class="text-slate-300 font-medium truncate max-w-[70%]">Resume Drive Link</span>
-                  <a href={candidate.resume_drive_link} target="_blank" class="text-xs text-brand-400 hover:underline flex items-center gap-1">
-                    View URL <Icon name="external-link" className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-              )}
-              {candidate.github_url && (
-                <div class="flex justify-between items-center text-sm p-2 bg-slate-900 border border-slate-800 rounded-lg">
-                  <span class="text-slate-300 font-medium truncate max-w-[70%]">GitHub Profile</span>
-                  <a href={candidate.github_url} target="_blank" class="text-xs text-brand-400 hover:underline flex items-center gap-1">
-                    View Profile <Icon name="external-link" className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-              )}
-            </div>
-
-            <!-- AI Evaluation Summary -->
-            <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl">
-              <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">AI Evaluation Status</h4>
-              {candidate.evaluation ? (
-                <div>
-                  <div class="text-2xl font-bold text-emerald-400 mb-2">{Math.round(candidate.composite_score)}/100</div>
-                  <p class="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">{candidate.evaluation.jd_relevance_rationale}</p>
-                </div>
-              ) : (
-                <div class="text-sm text-slate-400">AI pipeline has not been executed on this candidate. Pasting a Job Description in the Jobs tab is required.</div>
-              )}
-            </div>
-          </div>
-
-          <!-- Drawer Footer Action Bar -->
-          <div class="h-20 px-6 border-t border-slate-800 flex items-center gap-3 bg-slate-900/90">
-            <button 
-              onClick={handleShortlist}
-              disabled={shortlisting}
-              class={`flex-1 py-3 font-semibold rounded-xl text-sm transition-all flex items-center justify-center gap-2 ${candidate.status === 'SHORTLISTED' ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700' : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/10'}`}
-            >
-              <Icon name="check" className="w-4 h-4" />
-              {candidate.status === 'SHORTLISTED' ? 'Remove from Shortlist' : 'Shortlist Candidate'}
-            </button>
-          </div>
+          {/* Toast Notifications */}
+          <ToastContainer toasts={toasts} removeToast={removeToast} />
         </div>
       );
     }

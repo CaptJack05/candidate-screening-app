@@ -4,6 +4,7 @@ import logging
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from sqlalchemy.orm import Session
+from typing import Optional, Dict, Any
 import uuid
 
 from app.database import SessionLocal
@@ -115,7 +116,7 @@ def render_test_link_email(candidate_name: str, test_url: str) -> str:
           </div>
           <div style="padding: 24px;">
             <p>Dear {candidate_name},</p>
-            <p>Thank you for your interest in the <strong>Founding AI Engineer</strong> position at Visl AI Labs.</p>
+            <p>Thank you for your interest in the <strong>GTM Engineering - Intern</strong> position at Visl AI Labs.</p>
             <p>We are pleased to invite you to the next stage of our recruitment process: a logical aptitude and technical coding assessment.</p>
             <div style="text-align: center; margin: 30px 0;">
               <a href="{test_url}" style="background-color: #8b5cf6; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Start Assessment</a>

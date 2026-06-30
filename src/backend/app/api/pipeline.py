@@ -43,6 +43,7 @@ def run_async_candidate_pipeline(candidate_id: str, job_id: str):
 
         # 2. GitHub Analyzer
         github_score_val = 0.0
+        details = {}  # Initialize so it's always defined even if no GitHub URL
         if candidate.github_url:
             status, details = analyze_github_profile(candidate.github_url, job.description)
             if status == "EXTRACTED":

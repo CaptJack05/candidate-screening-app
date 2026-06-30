@@ -35,11 +35,36 @@ async def upload_candidates(
     # Ensure a Job context exists
     if not job_id:
         # Create a default job if none exists or is provided
-        default_job = db.query(Job).filter(Job.title == "Founding AI Engineer").first()
+        default_job = db.query(Job).filter(Job.title == "GTM Engineering - Intern").first()
         if not default_job:
+            description_text = (
+                "About myNachiketa\n"
+                "myNachiketa is India's only D2C brand that develops products to bring the knowledge of Gita & Vedas to children. "
+                "We design innovative products in the form of videos, books, games, workshops, etc. and market them through Youtube, Instagram, and Amazon.\n\n"
+                "Role: GTM Engineering Intern\n"
+                "As a GTM Engineering Intern, you will design, build, and optimize the AI-driven systems behind myNachiketa's go-to-market engine. "
+                "You will leverage LLMs, AI agents, automation tools, APIs, and data systems to improve efficiency, personalization, decision-making, "
+                "and growth across platforms such as Amazon, Flipkart, Meesho, Meta, Shiprocket, Delhivery, and other e-commerce channels.\n\n"
+                "Responsibilities:\n"
+                "- Build AI-Powered GTM Infrastructure: Design and develop workflows across marketing, sales, operations, and content.\n"
+                "- Strategic Automation: Develop AI agents and automated workflows to reduce manual work across teams.\n"
+                "- Analytics & Conversion Optimization: Create dashboards and monitoring systems that surface actionable insights.\n"
+                "- Cross-Functional Collaboration: Work closely with Marketing, Sales, Product, and Operations teams.\n\n"
+                "Key Requirements:\n"
+                "- Strong interest in AI, automation, growth, and technology.\n"
+                "- Understanding of APIs, data workflows, and automation platforms.\n"
+                "- Strong problem-solving and analytical skills.\n\n"
+                "Preferred Skills:\n"
+                "- Experience with LLMs such as GPT, Claude, Gemini, or open-source models.\n"
+                "- Understanding of e-commerce ecosystems and marketplace operations (Preferred).\n"
+                "- Experience with SQL, dashboards, or data visualization tools (Preferred).\n\n"
+                "Salary: 20k/month\n"
+                "Period: 2-3months\n"
+                "Location: Gurgaon, Haryana"
+            )
             default_job = Job(
-                title="Founding AI Engineer",
-                description="Default Founding AI Engineer role to evaluate candidates against."
+                title="GTM Engineering - Intern",
+                description=description_text
             )
             db.add(default_job)
             db.commit()

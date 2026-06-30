@@ -1,6 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from pydantic import BaseModel
 from typing import List, Optional
+from datetime import datetime
+import uuid
 
 from app.database import get_db
 from app.models.candidate import Candidate
@@ -8,8 +11,17 @@ from app.models.evaluation import Evaluation
 from app.models.github_analysis import GitHubAnalysis
 from app.models.test_result import TestResult
 from app.models.interview import Interview
+from app.services.emailer import send_smtp_email, render_test_link_email, render_interview_invite_email
 
 router = APIRouter(prefix="/api/candidates", tags=["Candidates"])
+
+class SendTestRequest(BaseModel):
+    test_url: str
+
+class ScheduleInterviewRequest(BaseModel):
+    scheduled_at: str   # ISO 8601 string, e.g. "2026-07-10T14:00:00"
+    meet_link: Optional[str] = None
+    use_google_calendar: Optional[bool] = False
 
 @router.get("")
 def list_candidates(
@@ -166,3 +178,120 @@ def delete_candidate(candidate_id: str, db: Session = Depends(get_db)):
     db.delete(candidate)
     db.commit()
     return {"message": "Candidate record successfully deleted."}
+
+
+@router.post("/{candidate_id}/send-test")
+def send_test_link(
+    candidate_id: str,
+    body: SendTestRequest,
+    db: Session = Depends(get_db)
+):
+    """
+    Sends an aptitude/coding test link email to the candidate via configured SMTP.
+    Updates candidate status to TEST_SENT.
+    """
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id).first()
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Candidate not found.")
+
+    html_body = render_test_link_email(candidate.name, body.test_url)
+    success = send_smtp_email(
+        candidate_id=candidate.id,
+        recipient_email=candidate.email,
+        subject="Your Assessment Invitation — Visl AI Labs",
+        body_html=html_body,
+        email_type="TEST_LINK"
+    )
+
+    if success:
+        candidate.status = "TEST_SENT"
+        db.commit()
+        return {"message": f"Test link email sent successfully to {candidate.email}.", "status": "TEST_SENT"}
+    else:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to send test email. Ensure SMTP settings are correctly configured in Settings."
+        )
+
+
+@router.post("/{candidate_id}/schedule-interview")
+def schedule_interview(
+    candidate_id: str,
+    body: ScheduleInterviewRequest,
+    db: Session = Depends(get_db)
+):
+    """
+    Creates an interview record, sends a Google Meet invite confirmation email,
+    and updates candidate status to INTERVIEW_SCHEDULED.
+    """
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id).first()
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Candidate not found.")
+
+    # Parse the scheduled datetime
+    try:
+        scheduled_dt = datetime.fromisoformat(body.scheduled_at)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid datetime format. Use ISO 8601 (e.g. 2026-07-10T14:00:00).")
+
+    meet_link = body.meet_link
+    google_event_id = None
+
+    if body.use_google_calendar:
+        from app.services.calendar import create_calendar_event
+        from app.models.job import Job
+        job = db.query(Job).filter(Job.id == candidate.job_id).first()
+        job_title = job.title if job else "GTM Engineering - Intern"
+        
+        cal_res = create_calendar_event(
+            db=db,
+            candidate_name=candidate.name,
+            candidate_email=candidate.email,
+            job_title=job_title,
+            scheduled_at=scheduled_dt
+        )
+        if cal_res:
+            meet_link = cal_res.get("meet_link")
+            google_event_id = cal_res.get("event_id")
+        else:
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to auto-create Google Calendar event. Ensure your account is connected under Settings."
+            )
+
+    # Remove any existing interview for idempotency
+    db.query(Interview).filter(Interview.candidate_id == candidate.id).delete()
+
+    # Create interview record
+    interview = Interview(
+        id=str(uuid.uuid4()),
+        candidate_id=candidate.id,
+        job_id=candidate.job_id,
+        scheduled_at=scheduled_dt,
+        google_event_id=google_event_id,
+        meet_link=meet_link,
+        status="SCHEDULED"
+    )
+    db.add(interview)
+
+    # Send confirmation email
+    time_str = scheduled_dt.strftime("%A, %B %d %Y at %I:%M %p UTC")
+    html_body = render_interview_invite_email(candidate.name, time_str, meet_link or "TBD")
+    send_smtp_email(
+        candidate_id=candidate.id,
+        recipient_email=candidate.email,
+        subject="Interview Scheduled — Visl AI Labs",
+        body_html=html_body,
+        email_type="INTERVIEW_INVITE"
+    )
+
+    # Update candidate pipeline status
+    candidate.status = "INTERVIEW_SCHEDULED"
+    db.commit()
+
+    return {
+        "message": f"Interview scheduled for {candidate.name} on {time_str}.",
+        "interview_id": interview.id,
+        "status": "INTERVIEW_SCHEDULED",
+        "meet_link": meet_link
+    }

@@ -5,29 +5,35 @@ This file serves as the first point of entry for any incoming agent model or ses
 ## Outstanding User Requests
 1. Set up the workspace framework, document system, and directories. (Done)
 2. Define candidate screening platform master plan specifications. (Done)
+3. Sprint v2.0 — Backend completion, bug fixes, and frontend overhaul. (Done)
+4. Sprint v3.0 — Google Calendar API & OAuth2 Integration. (Done)
 
 ## Sprint Summary
-Successfully established the role-based multi-agent workspace document system. The project structure is fully initialized, and the `MASTER_PLAN.md` has been detailed with the full specification for the AI-Powered Candidate Screening Platform.
+Sprint v3.0 is complete. We fully implemented Google Calendar OAuth2 integration. Recruiter Google accounts can now be linked to the platform, enabling auto-generation of Google Meet interview links and synchronization of meetings with calendar events.
 
 ## Work Accomplished
-- Created initial implementation plan and received user approval.
-- Created `task.md` to track workspace setup steps.
-- Initialized all required workspace documents under `docs/`:
-  - `docs/MASTER/MASTER_PLAN.md`: Fully populated with the candidate screening platform goals, architecture, pipeline data flow, dataset schemas, and ranking rubrics.
-  - `docs/MASTER/ARCHITECTURE.md`: Setup template for DDLs, constraints, and library stacks.
-  - `docs/MASTER/PLAN_APPROVED.md`: Set active sprint plan to v1.0.
-  - `docs/WORKING/CURRENT_SPRINT.md`: Established the current sprint dashboard.
-  - `docs/WORKING/CHANGE_PROPOSAL.md`: Created the architecture and plan update proposal template.
-  - `docs/KNOWLEDGE/CHANGE_LOG.md`: Logged initial project initialization.
-  - `docs/AGENTS/backend/CONTEXT.md`: DefinedBackend Agent boundaries and 4-phase loop constraint.
-  - `docs/AGENTS/frontend/CONTEXT.md`: Defined Frontend Agent boundaries and 4-phase loop constraint.
-- Verified directory structure is correct.
+
+### Backend OAuth2 Flow & Settings
+- **New API Router (`api/calendar.py`)**: Defines login, authorization callback (exchanges codes, reads profile emails, encrypts and stores tokens), and disconnect endpoints.
+- **Service Helpers (`services/calendar.py`)**: Auto-refreshes Google credentials dynamically, handles OAuth2 requests, and schedules events via Google Calendar API with Meet conferencing enabled.
+- **Router registration**: Integrated the new calendar router into the main FastAPI application context.
+- **Settings integration**: Enhanced the status endpoint to return connected Google account profile emails.
+
+### Pipeline Integration & Scheduling
+- **Interview Scheduling integration**: Updated `/api/candidates/{id}/schedule-interview` to support calendar event creation. When flagged, automatically schedules primary events with candidates, fetches generated Meet URLs, and logs to SQLite and audit email logs.
+
+### Frontend Overhaul (`src/frontend/index.html`)
+- **Settings Page**: Active Google Connect and Disconnect panels displaying green connected badges and profile details.
+- **Schedule Modal**: Responsive checkbox to auto-create Google Meet links. Dynamically checks connection status and hides raw Meet URL inputs when calendar integration is chosen.
+- **Authentication Toasts**: Implemented redirect routing logic to trigger success/error toasts on redirect callbacks.
 
 ## Model Knowledge
-- **Workspace State**: Entire `docs/` folder hierarchy and root `HANDOFF.md` are initialized. No source code directories (`src/backend` or `src/frontend`) have been created yet, pending next sprint steps.
-- **Rules Constraint**: Strictly enforce the 4-phase loop for all new requests. Backend agent has no write access to frontend directory and vice versa.
+- **Workspace State**: All backend integration hooks and frontend components are complete and compilation verified.
+- **Database**: The token and event metadata are stored in standard `system_settings` and `interviews` schemas.
+- **Verify Status**: All Python syntax checks passed, and OpenAPI endpoints are confirmed fully operational.
 
 ## Immediate Next Steps
-- Select/approve concrete technical options (e.g. FastAPI backend, React frontend) for the screening platform.
-- Draft the database tables (e.g., candidates, evaluations, github_analyses) inside `docs/MASTER/ARCHITECTURE.md`.
-- Propose sprint v2.0 for scaffolding the repositories and setting up DB migrations.
+- Insert the Google Client ID and Secret in `src/backend/.env`.
+- Ensure the OAuth consent screen redirect URI is configured to `http://localhost:8000/api/calendar/callback`.
+- Run `startup.bat` to boot uvicorn.
+- Go to settings, connect a Google Account, and schedule an interview to verify the Meet link generation.
