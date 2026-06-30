@@ -36,14 +36,18 @@ def send_smtp_email(
     recipient_email: str,
     subject: str,
     body_html: str,
-    email_type: str
+    email_type: str,
+    db: Optional[Session] = None
 ) -> bool:
     """
     Sends an email using the stored recruiter SMTP settings.
     Logs success or failure to the email_logs audit table.
     """
     config = get_smtp_config()
-    db = SessionLocal()
+    local_session = False
+    if db is None:
+        db = SessionLocal()
+        local_session = True
     
     # 1. Initialize Log Record
     email_log = EmailLog(
@@ -99,8 +103,11 @@ def send_smtp_email(
         status = False
         
     db.add(email_log)
-    db.commit()
-    db.close()
+    if local_session:
+        db.commit()
+        db.close()
+    else:
+        db.flush()
     return status
 
 def render_test_link_email(candidate_name: str, test_url: str) -> str:

@@ -200,7 +200,8 @@ def send_test_link(
         recipient_email=candidate.email,
         subject="Your Assessment Invitation — Visl AI Labs",
         body_html=html_body,
-        email_type="TEST_LINK"
+        email_type="TEST_LINK",
+        db=db
     )
 
     if success:
@@ -282,7 +283,8 @@ def schedule_interview(
         recipient_email=candidate.email,
         subject="Interview Scheduled — Visl AI Labs",
         body_html=html_body,
-        email_type="INTERVIEW_INVITE"
+        email_type="INTERVIEW_INVITE",
+        db=db
     )
 
     # Update candidate pipeline status
